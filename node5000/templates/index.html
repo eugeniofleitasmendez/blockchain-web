@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Blockchain - Demo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    .my-block {
+      border: 2px solid #198754;
+      background-color: #d1e7dd;
+    }
+  </style>
+</head>
+<body class="bg-light">
+<div class="container py-4">
+  <h1 class="mb-3">Blockchain - Demo</h1>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      {% for category, msg in messages %}
+        <div class="alert alert-{{ 'success' if category=='success' else ('warning' if category=='warning' else 'info') }} alert-dismissible fade show" role="alert">
+          {{ msg }}
+          <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+      {% endfor %}
+    {% endif %}
+  {% endwith %}
+
+  <div class="row">
+    <div class="col-md-6">
+      <!-- Minar bloque -->
+      <div class="card mb-3">
+        <div class="card-header">Minar bloque</div>
+        <div class="card-body">
+          <p>Identificador de este nodo: <code>{{ node_id }}</code></p>
+          <a href="{{ url_for('mine') }}" class="btn btn-primary">Minar ahora</a>
+        </div>
+      </div>
+
+      <!-- Enviar transacción -->
+      <div class="card mb-3">
+        <div class="card-header">Enviar transacción</div>
+        <div class="card-body">
+          <form id="tx-form" method="post" action="{{ url_for('new_transaction') }}">
+            <div class="mb-2">
+              <label class="form-label">Remitente</label>
+              <input class="form-control" name="sender" placeholder="dirección remitente" required>
+            </div>
+            <div class="mb-2">
+              <label class="form-label">Receptor</label>
+              <input class="form-control" name="recipient" placeholder="dirección receptor" required>
+            </div>
+            <div class="mb-2">
+              <label class="form-label">Cantidad</label>
+              <input class="form-control" name="amount" type="number" step="any" placeholder="1" required>
+            </div>
+            <button class="btn btn-success">Enviar transacción</button>
+          </form>
+          <hr>
+          <h6>Transacciones en cola</h6>
+          <ul id="tx-list" class="list-group">
+            {% if transactions %}
+              {% for tx in transactions %}
+                <li class="list-group-item">
+                  <strong>{{ tx.sender }}</strong> → <strong>{{ tx.recipient }}</strong> : {{ tx.amount }}
+                </li>
+              {% endfor %}
+            {% else %}
+              <li class="list-group-item text-muted">No hay transacciones pendientes.</li>
+            {% endif %}
+          </ul>
+        </div>
+      </div>
+
+      <!-- Nodos -->
+      <div class="card">
+        <div class="card-header">Nodos</div>
+        <div class="card-body">
+          <form method="post" action="{{ url_for('register_nodes') }}">
+            <div class="mb-2">
+              <label class="form-label">Nodos (separados por coma)</label>
+              <input class="form-control" name="nodes" placeholder="http://127.0.0.1:5001, http://127.0.0.1:5002">
+            </div>
+            <button class="btn btn-outline-primary">Registrar nodos</button>
+          </form>
+          <hr>
+          <h6>Nodos registrados</h6>
+          {% if nodes %}
+            <ul>
+              {% for n in nodes %}
+                <li>{{ n }}</li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="text-muted">No hay nodos registrados.</p>
+          {% endif %}
+          <a href="{{ url_for('consensus') }}" class="btn btn-sm btn-warning">Forzar consenso</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-md-6">
+      <!-- Blockchain completa -->
+      <div class="card">
+        <div class="card-header">Blockchain completa (últimos bloques)</div>
+        <div class="card-body" id="blockchain">
+          {% for block in chain|reverse %}
+            <div class="border rounded p-2 mb-2 {% if block.miner == node_id %}my-block{% endif %}">
+              <div><strong>Índice:</strong> {{ block.index }}</div>
+              <div><strong>Timestamp:</strong> {{ block.timestamp }}</div>
+              <div><strong>Proof:</strong> {{ block.proof }}</div>
+              <div><strong>Previous Hash:</strong> <small>{{ block.previous_hash }}</small></div>
+
+              <div><strong>Transacciones:</strong>
+                {% if block.transactions %}
+                  <ul>
+                    {% for tx in block.transactions %}
+                      <li>{{ tx.sender }} → {{ tx.recipient }} : {{ tx.amount }}</li>
+                    {% endfor %}
+                  </ul>
+                {% else %}
+                  <em>Sin transacciones</em>
+                {% endif %}
+              </div>
+
+              {% if block.miner %}
+                <p><strong>Bloque minado por:</strong> {{ block.miner }}</p>
+              {% endif %}
+            </div>
+          {% endfor %}
+          <a class="btn btn-link" href="{{ url_for('full_chain') }}">Ver JSON completo (/chain)</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="mt-4 text-muted">
+    <small>Demo educativa - Blockchain desde cero</small>
+  </footer>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+
+<script>
+  const socket = io();
+
+  // ========================
+  // Transacciones en tiempo real
+  // ========================
+  socket.on('new_transaction', (data) => {
+      const list = document.getElementById('tx-list');
+      list.innerHTML = '';
+      const transactions = data.transactions;
+      if (transactions.length > 0) {
+          transactions.forEach(tx => {
+              const li = document.createElement('li');
+              li.className = 'list-group-item';
+              li.textContent = `${tx.sender} → ${tx.recipient} : ${tx.amount}`;
+              list.appendChild(li);
+          });
+      } else {
+          const li = document.createElement('li');
+          li.className = 'list-group-item text-muted';
+          li.textContent = 'No hay transacciones pendientes.';
+          list.appendChild(li);
+      }
+  });
+
+  // ========================
+  // Blockchain en tiempo real
+  // ========================
+  socket.on('new_block', (data) => {
+      fetch('/chain')
+          .then(response => response.json())
+          .then(data => {
+              const blockchainDiv = document.getElementById('blockchain');
+              blockchainDiv.innerHTML = '';
+              const chain = data.chain.reverse();
+
+              chain.forEach(block => {
+                  const div = document.createElement('div');
+                  div.className = 'border rounded p-2 mb-2 ' + (block.miner === '{{ node_id }}' ? 'my-block' : '');
+                  div.innerHTML = `
+                      <div><strong>Índice:</strong> ${block.index}</div>
+                      <div><strong>Timestamp:</strong> ${block.timestamp}</div>
+                      <div><strong>Proof:</strong> ${block.proof}</div>
+                      <div><strong>Previous Hash:</strong> <small>${block.previous_hash}</small></div>
+                      <div><strong>Transacciones:</strong>
+                          ${block.transactions.length > 0 ?
+                              '<ul>' + block.transactions.map(tx => `<li>${tx.sender} → ${tx.recipient} : ${tx.amount}</li>`).join('') + '</ul>'
+                              : '<em>Sin transacciones</em>'
+                          }
+                      </div>
+                      ${block.miner ? `<p><strong>Bloque minado por:</strong> ${block.miner}</p>` : ''}
+                  `;
+                  blockchainDiv.appendChild(div);
+              });
+
+              const link = document.createElement('a');
+              link.className = 'btn btn-link';
+              link.href = '/chain';
+              link.textContent = 'Ver JSON completo (/chain)';
+              blockchainDiv.appendChild(link);
+          });
+  });
+</script>
+</body>
+</html>
